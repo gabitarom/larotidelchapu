@@ -1,0 +1,110 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+    <meta charset="UTF-8"><meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>A lo del Chapu - Pedidos Online</title>
+    <link href="https://cdn.jsdelivr.net/npm/bootstrap@5.3.0/dist/css/bootstrap.min.css" rel="stylesheet">
+    <style>
+        body { background: #fdfefe; }
+        .product-card { background: white; border-radius: 12px; padding: 12px; margin-bottom: 12px; border: 1px solid #eee; display: flex; align-items: center; box-shadow: 0 2px 4px rgba(0,0,0,0.05); }
+        .img-prod { width: 70px; height: 70px; object-fit: cover; border-radius: 10px; margin-right: 15px; background: #eee; }
+        .text-rojo { color: #e74c3c; }
+        .btn-pedir { background-color: #25d366; color: white; font-weight: bold; }
+    </style>
+</head>
+<body>
+    {% if not esta_abierto %}
+    <div class="alert alert-danger text-center py-5 m-3"><h2>LOCAL CERRADO</h2><p>Por favor, realizá tu pedido en horario de atención.</p></div>
+    <style>.container { display: none !important; }</style>
+    {% endif %}
+
+    <div class="container py-4">
+        <div class="text-center mb-4"><h1 class="fw-bold text-rojo">A lo del Chapu</h1></div>
+
+        {% for p in productos %}
+        <div class="product-card shadow-sm {% if p.stock <= 0 %}opacity-50{% endif %}">
+            <img src="{{ url_for('static', filename='logo.jpg') }}" class="img-prod">
+            <div class="flex-grow-1">
+                <h6 class="mb-0 fw-bold">{{ p.nombre }}</h6>
+                <small class="text-muted d-block mb-1">{{ p.descripcion }}</small>
+                <small class="fw-bold text-danger fs-5">${{ p.precio }}</small>
+            </div>
+            <div class="input-group" style="width: 100px;">
+                {% if p.stock > 0 %}
+                <button class="btn btn-sm btn-outline-danger" onclick="sumar('p{{ p.id }}',-1,{{ p.precio }}, '{{ p.nombre }}')">-</button>
+                <input type="text" id="p{{ p.id }}" class="form-control form-control-sm text-center fw-bold" value="0" readonly>
+                <button class="btn btn-sm btn-outline-danger" onclick="sumar('p{{ p.id }}',1,{{ p.precio }}, '{{ p.nombre }}')">+</button>
+                {% else %}
+                <span class="badge bg-secondary">AGOTADO</span>
+                {% endif %}
+            </div>
+        </div>
+        {% endfor %}
+
+        <div class="alert alert-warning d-flex justify-content-between fw-bold fs-4"><span>Total:</span><span id="tot">$0</span></div>
+
+        <div class="card p-3 shadow-sm border-0">
+            <div class="mb-2"><label class="small fw-bold">Nombre</label><input type="text" id="nom" class="form-control"></div>
+            <div class="mb-2"><label class="small fw-bold">Horario</label><select id="hor" class="form-select"></select></div>
+            <div class="mb-2"><label class="small fw-bold">Pago</label>
+                <select id="pag" class="form-select" onchange="document.getElementById('mp').style.display=(this.value==='Transferencia')?'block':'none'">
+                    <option value="Efectivo">Efectivo</option>
+                    <option value="Transferencia">Transferencia</option>
+                </select>
+                <div id="mp" style="display:none" class="alert alert-info py-2 mt-2 small">Alias: <b>alodelchapu.mp</b></div>
+            </div>
+            <div class="mb-2"><label class="small fw-bold">Entrega</label>
+                <select id="tipo" class="form-select" onchange="toggleEnvio()">
+                    <option value="Retiro">Retiro local</option>
+                    <option value="Delivery">Envío a domicilio</option>
+                </select>
+            </div>
+            <div id="cD" style="display:none" class="mb-3"><input type="text" id="dir" class="form-control" placeholder="Dirección"></div>
+            <button id="btnC" onclick="enviarPedido()" class="btn btn-pedir w-100 py-3 fw-bold shadow">PEDIR POR WHATSAPP 📱</button>
+        </div>
+    </div>
+
+    <script>
+        let tVal=0; let detalle = {}; const pEnvio={{ delivery_precio }}; const conteoServidor={{ conteo|tojson }};
+        // HORARIOS LIMITADOS HASTA LAS 23:00
+        const horas=['19:30','19:45','20:00','20:15','20:30','20:45','21:00','21:15','21:30','21:45','22:00','22:15','22:30', '22:45', '23:00'];
+
+        function cargarH() {
+            const s=document.getElementById('hor'); const lim=new Date(new Date().getTime()+20*60000); let v=0;
+            horas.forEach(h=>{
+                const [ho,mi]=h.split(':'); const fH=new Date(); fH.setHours(ho,mi,0);
+                const o=document.createElement('option'); o.value=h;
+                if(fH<lim){ o.text=h+" (Cerrado)"; o.disabled=true; }
+                else if((conteoServidor[h]||0)>=5){ o.text=h+" (Lleno)"; o.disabled=true; }
+                else { o.text=h+" hs"; v++; } s.appendChild(o);
+            });
+            if(v===0){ document.getElementById('btnC').disabled=true; document.getElementById('btnC').innerText="CERRADO POR HOY"; }
+        }
+        window.onload=cargarH;
+
+        function sumar(id,c,p, nombre){ 
+            let i=document.getElementById(id); let n=parseInt(i.value)+c;
+            if(n>=0){ i.value=n; tVal+=(c*p); if(n>0) detalle[nombre]=n; else delete detalle[nombre]; }
+            actTotal();
+        }
+        function toggleEnvio(){ document.getElementById('cD').style.display=(document.getElementById('tipo').value==='Delivery')?'block':'none'; actTotal(); }
+        function actTotal(){ const total = (document.getElementById('tipo').value==='Delivery' && tVal > 0) ? tVal+pEnvio : tVal; document.getElementById('tot').innerText=`$${total}`; }
+
+        async function enviarPedido() {
+            const n=document.getElementById('nom').value; const h=document.getElementById('hor').value; const t=document.getElementById('tipo').value;
+            if(!n || tVal===0) { alert("Datos incompletos."); return; }
+            let detTxt = ""; for(let x in detalle) detTxt += `${detalle[x]} x ${x}\n`;
+            const totalF = (t==='Delivery') ? tVal+pEnvio : tVal;
+            
+            const fd=new FormData(); fd.append('nombre',n); fd.append('horario',h); fd.append('pago',document.getElementById('pag').value);
+            fd.append('tipoEntrega',t); fd.append('direccion',document.getElementById('dir').value||'N/A'); fd.append('total_oculto',totalF); fd.append('detalle_oculto',detTxt);
+            
+            const res=await fetch('/enviar_pedido',{method:'POST',body:fd});
+            if(res.ok){ 
+                window.open(`https://wa.me/5493467582538?text=*A LO DEL CHAPU*%0A*Turno:* ${h} hs%0A*Cliente:* ${n}%0A*TOTAL:* $${totalF}%0A*Pedido:*%0A${detTxt.replace(/\n/g, '%0A')}`); 
+                location.reload(); 
+            }
+        }
+    </script>
+</body>
+</html>
